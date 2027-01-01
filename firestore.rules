@@ -58,6 +58,8 @@ service cloud.firestore {
         && request.resource.data.con is string && request.resource.data.con.size() <= 128;
       allow delete: if miembro() && resource.data.persona == yo();
     }
+    // Quién pagó cuotas: solo administración.
+    match /pagos/{id} { allow read, write: if jefe(); }
     match /asambleas/{id} { allow read: if miembro(); allow write: if jefe(); }
     match /movimientos/{id} { allow read: if miembro(); allow write: if jefe(); }
     match /ajustes/{id} { allow read: if miembro(); allow write: if jefe(); }
