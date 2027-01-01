@@ -4,26 +4,29 @@ service cloud.firestore {
     function yo() { return request.auth.uid; }
     function rol() { return get(/databases/$(database)/documents/miembros/$(yo())).data.rol; }
     function jefe() { return request.auth != null && rol() == 'directiva'; }
-    function miembro() { return request.auth != null && rol() in ['miembro', 'directiva']; }
+    function miembro() { return request.auth != null && rol() in ['miembro', 'consejero', 'directiva']; }
+    function consejero() { return request.auth != null && rol() == 'consejero'; }
     function cambia(campos) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(campos); }
     function tituloOk() { return request.resource.data.titulo is string && request.resource.data.titulo.size() > 0 && request.resource.data.titulo.size() <= 200; }
 
     match /miembros/{uid} {
       allow get: if request.auth != null && uid == yo();
-      allow read: if jefe() || (miembro() && resource.data.rol in ['miembro', 'directiva']);
+      allow read: if jefe() || (miembro() && resource.data.rol in ['miembro', 'consejero', 'directiva']);
       allow create: if request.auth != null && uid == yo() && tituloOk()
         && request.resource.data.keys().hasOnly(['titulo', 'correo', 'rol'])
         && request.resource.data.rol == 'pendiente'
         && request.resource.data.correo == request.auth.token.email;
       allow update: if miembro() && uid == yo() && cambia(['titulo']) && tituloOk();
       allow update: if jefe() && tituloOk() && cambia(['titulo', 'cargo', 'rol', 'correo'])
-        && request.resource.data.rol in ['miembro', 'directiva']
+        && request.resource.data.rol in ['miembro', 'consejero', 'directiva']
         && (uid != yo() || request.resource.data.rol == resource.data.rol);
       allow delete: if jefe() && uid != yo();
     }
     match /actividades/{id} {
       allow read: if miembro();
       allow write: if jefe();
+      allow update: if consejero() && cambia(['fue', 'horas'])
+        && request.resource.data.fue is list && request.resource.data.horas is number;
       // Cada persona solo puede apuntarse o quitarse a sí misma.
       allow update: if miembro() && cambia(['van'])
         && request.resource.data.van is list
@@ -60,6 +63,40 @@ service cloud.firestore {
     }
     // Quién pagó cuotas: solo administración.
     match /pagos/{id} { allow read, write: if jefe(); }
+    // PPA: la persona, sus padrinos o madrinas y los consejeros. Administración no.
+    match /ppa/{uid} {
+      allow get: if miembro() && uid == yo();
+      allow read: if consejero() || (miembro() && yo() in resource.data.padrinos);
+      allow create: if miembro() && uid == yo() && request.resource.data.padrinos == []
+        && request.resource.data.estado in ['Borrador', 'En revisión'];
+      allow create: if consejero() && uid != yo() && request.resource.data.padrinos is list;
+      allow update: if miembro() && uid == yo() && cambia(['proposito', 'objetivos', 'estado'])
+        && (request.resource.data.estado == resource.data.estado || request.resource.data.estado in ['Borrador', 'En revisión']);
+      allow update: if consejero() && uid != yo() && cambia(['padrinos', 'estado', 'revision'])
+        && request.resource.data.padrinos is list;
+      allow delete: if consejero();
+      match /comentarios/{id} {
+        function participa() { return miembro() && (uid == yo() || consejero()
+          || yo() in get(/databases/$(database)/documents/ppa/$(uid)).data.padrinos); }
+        allow read: if participa();
+        allow create: if participa() && request.resource.data.de == yo()
+          && request.resource.data.keys().hasOnly(['de', 'texto', 'fecha'])
+          && request.resource.data.texto is string && request.resource.data.texto.size() > 0 && request.resource.data.texto.size() <= 2000;
+        allow delete: if consejero() || (miembro() && resource.data.de == yo());
+      }
+    }
+    // Ficha: la persona y los consejeros.
+    match /fichas/{uid} {
+      allow get: if miembro() && uid == yo();
+      allow read, delete: if consejero();
+      allow create, update: if (consejero() || (miembro() && uid == yo()))
+        && request.resource.data.keys().hasOnly(['telefono', 'emergencia', 'emergenciaTel', 'ingreso', 'promesa', 'etapa', 'cursos']);
+    }
+    // Notas de seguimiento: solo consejeros.
+    match /notas/{id} {
+      allow read, delete: if consejero();
+      allow create: if consejero() && request.resource.data.de == yo() && request.resource.data.texto is string;
+    }
     match /asambleas/{id} { allow read: if miembro(); allow write: if jefe(); }
     match /movimientos/{id} { allow read: if miembro(); allow write: if jefe(); }
     match /ajustes/{id} { allow read: if miembro(); allow write: if jefe(); }
