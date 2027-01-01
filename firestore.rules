@@ -1,0 +1,52 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function yo() { return request.auth.uid; }
+    function rol() { return get(/databases/$(database)/documents/miembros/$(yo())).data.rol; }
+    function jefe() { return request.auth != null && rol() == 'directiva'; }
+    function miembro() { return request.auth != null && rol() in ['miembro', 'directiva']; }
+    function cambia(campos) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(campos); }
+    function tituloOk() { return request.resource.data.titulo is string && request.resource.data.titulo.size() > 0 && request.resource.data.titulo.size() <= 200; }
+
+    match /miembros/{uid} {
+      allow get: if request.auth != null && uid == yo();
+      allow read: if jefe() || (miembro() && resource.data.rol in ['miembro', 'directiva']);
+      allow create: if request.auth != null && uid == yo() && tituloOk()
+        && request.resource.data.keys().hasOnly(['titulo', 'correo', 'rol'])
+        && request.resource.data.rol == 'pendiente'
+        && request.resource.data.correo == request.auth.token.email;
+      allow update: if miembro() && uid == yo() && cambia(['titulo']) && tituloOk();
+      allow update: if jefe() && tituloOk() && cambia(['titulo', 'cargo', 'rol', 'correo'])
+        && request.resource.data.rol in ['miembro', 'directiva']
+        && (uid != yo() || request.resource.data.rol == resource.data.rol);
+      allow delete: if jefe() && uid != yo();
+    }
+    match /actividades/{id} {
+      allow read: if miembro();
+      allow write: if jefe();
+      // Cada persona solo puede apuntarse o quitarse a sí misma.
+      allow update: if miembro() && cambia(['van'])
+        && request.resource.data.van is list
+        && request.resource.data.van.size() == request.resource.data.van.toSet().size()
+        && request.resource.data.van.toSet().difference(resource.data.van.toSet()).hasOnly([yo()])
+        && resource.data.van.toSet().difference(request.resource.data.van.toSet()).hasOnly([yo()]);
+    }
+    match /metas/{id} {
+      allow read: if miembro();
+      allow write: if jefe();
+      allow create: if miembro() && request.resource.data.persona == yo() && tituloOk();
+      allow update: if miembro() && resource.data.persona == yo() && request.resource.data.persona == yo() && tituloOk();
+      allow delete: if miembro() && resource.data.persona == yo();
+    }
+    match /oportunidades/{id} {
+      allow read: if miembro();
+      allow write: if jefe();
+      allow create: if miembro() && request.resource.data.autor == yo() && tituloOk();
+      allow update: if miembro() && resource.data.autor == yo() && request.resource.data.autor == yo() && tituloOk();
+      allow delete: if miembro() && resource.data.autor == yo();
+    }
+    match /asambleas/{id} { allow read: if miembro(); allow write: if jefe(); }
+    match /movimientos/{id} { allow read: if miembro(); allow write: if jefe(); }
+    match /ajustes/{id} { allow read: if miembro(); allow write: if jefe(); }
+  }
+}
