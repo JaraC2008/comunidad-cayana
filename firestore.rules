@@ -45,6 +45,19 @@ service cloud.firestore {
       allow update: if miembro() && resource.data.autor == yo() && request.resource.data.autor == yo() && tituloOk();
       allow delete: if miembro() && resource.data.autor == yo();
     }
+    // Cada persona escribe solo su propio aporte: carro, con quién viaja y equipo que lleva.
+    match /aportes/{id} {
+      allow read: if miembro();
+      allow write: if jefe();
+      allow create, update: if miembro() && request.resource.data.persona == yo()
+        && id == request.resource.data.actividad + '_' + yo()
+        && request.resource.data.keys().hasOnly(['actividad', 'persona', 'campos', 'sale', 'lleva', 'con'])
+        && request.resource.data.campos is int && request.resource.data.campos >= 0 && request.resource.data.campos <= 60
+        && request.resource.data.sale is string && request.resource.data.sale.size() <= 120
+        && request.resource.data.lleva is list && request.resource.data.lleva.size() <= 40
+        && request.resource.data.con is string && request.resource.data.con.size() <= 128;
+      allow delete: if miembro() && resource.data.persona == yo();
+    }
     match /asambleas/{id} { allow read: if miembro(); allow write: if jefe(); }
     match /movimientos/{id} { allow read: if miembro(); allow write: if jefe(); }
     match /ajustes/{id} { allow read: if miembro(); allow write: if jefe(); }
